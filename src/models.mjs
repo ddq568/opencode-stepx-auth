@@ -55,7 +55,7 @@ export function resolveModelId(asked, catalog = FALLBACK_MODELS) {
   }
   if (!best) {
     if (!warnedUnknown.has(asked)) {
-      warnedUnknown.add(asked)
+      if (warnedUnknown.size < 100) warnedUnknown.add(asked)
       console.warn(`[models] 未知模型 "${asked}"，回退到 "auto"`)
     }
     return 'auto'

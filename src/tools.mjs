@@ -175,7 +175,6 @@ function rawTypeOf(ps) {
 export function rawArgsToArguments(ctx, originalName, pairs) {
   const schema = schemaFor(ctx, originalName)
   const props = schema.properties ?? {}
-  const addl = schema.additionalProperties
   const args = {}
   for (const [k, raw] of pairs) {
     if (k in args) return { error: `参数 ${k} 重复出现`, code: PROTOCOL.SCHEMA_VIOLATION }

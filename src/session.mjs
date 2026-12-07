@@ -130,7 +130,7 @@ export function createAccountRuntime({ transport = defaultTransport, cookie, per
     // Best-effort reclaim of a project THIS runtime created; a failed delete
     // stays in pendingCleanup and is retried on later trims. Nothing outside
     // the pool is ever deleted (user projects untouched, no startup sweep).
-    deleteProject(transport, liveCookie, projectId)
+    deleteProject(transport, liveCookie, projectId, { onCookieRefresh: refreshCookie })
       .then(() => {
         const i = pendingCleanup.findIndex((p) => p.projectId === projectId)
         if (i >= 0) pendingCleanup.splice(i, 1)
@@ -153,7 +153,13 @@ export function createAccountRuntime({ transport = defaultTransport, cookie, per
       let oldest = null
       for (const s of allStates()) {
         if (s.busy > 0) continue
-        if (!oldest || s.lastUsed < oldest.lastUsed) oldest = s
+        if (!oldest) {
+          oldest = s
+          continue
+        }
+        const sBad = s.unusable || s.exhausted
+        const oBad = oldest.unusable || oldest.exhausted
+        if ((sBad && !oBad) || (sBad === oBad && s.lastUsed < oldest.lastUsed)) oldest = s
       }
       if (!oldest) break
       removeState(oldest)
@@ -176,7 +182,12 @@ export function createAccountRuntime({ transport = defaultTransport, cookie, per
     const gate = new Promise((r) => {
       release = r
     })
-    chains.set(key, prev.then(() => gate))
+    const next = prev.then(() => gate)
+    chains.set(key, next)
+    const clear = () => {
+      if (chains.get(key) === next) chains.delete(key)
+    }
+    next.then(clear, clear)
     let onAbort = null
     const waitAbort = new Promise((_, rej) => {
       if (signal) {
@@ -639,13 +650,17 @@ export function createAccountRuntime({ transport = defaultTransport, cookie, per
         modelId: askedModel,
         signal: turnCtl.signal,
       })
+      let doneErr = null
+      turn.done.catch((e) => {
+        doneErr = e
+      })
       const pump = (async () => {
         try {
           for await (const ev of turn.events) {
             if (parser && ev.content !== undefined) parser.push(ev.content)
             else put(ev)
           }
-          parser?.end()
+          if (!doneErr && !protoErr) parser?.end()
         } catch (e) {
           pumpErr = e
         } finally {

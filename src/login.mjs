@@ -51,13 +51,26 @@ function cdp(wsUrl) {
     ws.onopen = () => res()
     ws.onerror = () => rej(new Error('CDP WebSocket 连接失败'))
   })
+  ws.onclose = () => {
+    for (const [id, res] of pending) {
+      res({ error: { message: 'cdp closed' } })
+    }
+    pending.clear()
+  }
   return {
     ready,
     send(method, params = {}) {
       const id = nextId++
       return new Promise((res) => {
         pending.set(id, res)
-        ready.then(() => ws.send(JSON.stringify({ id, method, params })))
+        ready
+          .then(() => ws.send(JSON.stringify({ id, method, params })))
+          .catch(() => {
+            if (pending.has(id)) {
+              pending.get(id)({ error: { message: 'cdp not ready' } })
+              pending.delete(id)
+            }
+          })
         setTimeout(() => {
           if (pending.has(id)) {
             pending.get(id)({ error: { message: 'cdp timeout' } })
@@ -127,18 +140,27 @@ export function chromeSignIn({ chromePath } = {}) {
         { stdio: 'ignore', detached: false },
       )
 
+      let exited = false
+      child.once('exit', () => {
+        exited = true
+      })
+      child.once('error', () => {
+        exited = true
+      })
+
       const kill = () => {
         try {
           child.kill()
         } catch {}
         try {
-          fs.rmSync(profile, { recursive: true, force: true })
+          fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
         } catch {}
       }
       const deadline = Date.now() + 600_000
       try {
         while (Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, 2500))
+          if (exited) return { type: 'failed', error: '浏览器窗口已关闭，登录已取消' }
           const v = await fetch(`http://127.0.0.1:${port}/json/version`)
             .then((r) => r.json())
             .catch(() => null)

@@ -192,7 +192,8 @@ export async function deleteProject(tr, cookie, projectId, opts = {}) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await api(tr, cookie, `/projects/${projectId}`, { method: 'DELETE', ...opts }).catch(() => null)
     const transient = !r || r.status >= 500 || /LEASE_FAILED/.test(r.text ?? '')
-    if (!transient || attempt === 1) return
+    if (!transient) return
+    if (attempt === 1) throw httpError(r?.status >= 400 ? r.status : 502, `删除 Step Studio 项目失败（${projectId}）`)
     await delay(tr.timers.retryDelayMs, undefined).catch(() => {})
   }
 }
